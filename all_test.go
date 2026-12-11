@@ -3196,3 +3196,40 @@ func (c *concurrentBenchmark) makeWriters(n int, mode string) {
 	}
 	wait.Wait()
 }
+
+// https://github.com/glebarez/go-sqlite/issues/119
+// https://github.com/glebarez/go-sqlite/issues/183
+func TestQueryTrailingSemicolon(t *testing.T) {
+	db, err := sql.Open(driverName, "file::memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := db.Exec("create table t(i int, s text); insert into t values (1, 'a'), (2, 'b')"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, q := range []string{
+		"select s from t where i = ?;",
+		"select s from t where i = ?; ",
+		"select s from t where i = ?;\n",
+		"select s from t where i = ?;\t\r\n\f\v",
+		" select s from t where i = ?; ",
+		"select s from t where i = ?;;",
+		"select s from t where i = ?; ; ",
+		"select s from t where i = ?; -- trailing comment",
+		"select s from t where i = ?; /* trailing comment */\n",
+		"select s from t where i = ?; /* unterminated comment",
+		"create temp table if not exists x(i); select s from t where i = ?;\n",
+	} {
+		var s string
+		if err := db.QueryRow(q, 2).Scan(&s); err != nil {
+			t.Errorf("%q: %v", q, err)
+			continue
+		}
+		if s != "b" {
+			t.Errorf("%q: got %q, want %q", q, s, "b")
+		}
+	}
+}

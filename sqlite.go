@@ -607,8 +607,8 @@ func (s *stmt) query(ctx context.Context, args []driver.NamedValue) (r driver.Ro
 		}
 
 		// *pzTail is left pointing to what remains uncompiled
-		// so we can check if it was the last statement (if pzTail is NULL)
-		if *(*byte)(unsafe.Pointer(pzTail)) == 0 {
+		// so we can check if it was the last statement (if the rest holds no SQL)
+		if isEmptySQL(pzTail) {
 			// it is the last statement, leave the prepared statement for the rows{} instance
 			break
 		}
@@ -689,6 +689,31 @@ func (s *stmt) query(ctx context.Context, args []driver.NamedValue) (r driver.Ro
 		return nil, err
 	}
 	return r, nil
+}
+
+// isEmptySQL reports whether the NUL-terminated SQL text at p contains only
+// whitespace, comments and semicolons, i.e. no further statements.
+func isEmptySQL(p uintptr) bool {
+	at := func(i uintptr) byte { return *(*byte)(unsafe.Pointer(p + i)) }
+	for i := uintptr(0); ; {
+		switch c := at(i); {
+		case c == 0:
+			return true
+		case c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r' || c == ';':
+			i++
+		case c == '-' && at(i+1) == '-':
+			for i += 2; at(i) != 0 && at(i) != '\n'; i++ {
+			}
+		case c == '/' && at(i+1) == '*':
+			for i += 2; at(i) != 0 && !(at(i) == '*' && at(i+1) == '/'); i++ {
+			}
+			if at(i) != 0 {
+				i += 2
+			}
+		default:
+			return false
+		}
+	}
 }
 
 type tx struct {
